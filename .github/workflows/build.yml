@@ -14,6 +14,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: dotnet publish AJFlash.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist
+      - name: Include dependency installer
+        shell: pwsh
+        run: Copy-Item Get-Flashrom.ps1,README.md dist/
       - uses: actions/upload-artifact@v4
         with:
           name: AJ-Chromebook-Flash-Tool-preview-win-x64
