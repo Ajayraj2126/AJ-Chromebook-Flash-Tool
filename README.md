@@ -16,3 +16,6 @@ Sources: https://coolstar.org/chromebook/windows.html ; https://github.com/vladi
 - Collect physical chip markings and board revision evidence before adding compatibility mappings.
 - Test stock and UEFI recovery on authorized Intel and AMD test devices.
 - Only then promote preview to stable v1.0.
+
+## Recovery preview 2
+Adds read-only WP status and same-device VPD/HWID preparation with readback verification using separately supplied Windows cbfstool and gbb_utility. Original files are not modified. UEFI download remains an official source link. AP backups restricted to 8/16/32 MiB and W25X40 destructive operations blocked. No physical validation yet.
