@@ -2,5 +2,5 @@ bin/
 obj/
 dist/
 backend/
-*.rom
 *.bin
+*.rom

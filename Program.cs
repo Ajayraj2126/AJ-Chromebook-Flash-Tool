@@ -1,85 +1,52 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text;
+using System.Buffers.Binary;
 using System.Drawing;
 using System.Windows.Forms;
 static class Program {
  [STAThread] static void Main(){ApplicationConfiguration.Initialize();Application.Run(new MainForm());}
 }
-sealed class MainForm : Form {
- readonly TextBox backend=new(), chip=new(), board=new(), image=new(), log=new();
- readonly CheckBox safe=new(){Text="I physically verified supply, logic voltage and wiring",AutoSize=true};
- readonly FlowLayoutPanel actions=new(){AutoSize=true,Dock=DockStyle.Fill};
- string? backup, backupChip, backupHash, backupBackend;
- bool busy;
+class MainForm:Form {
+ TextBox engine=new(){Text=Path.Combine(AppContext.BaseDirectory,"backend","flashrom.exe")}, chip=new(), board=new(), image=new(), log=new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both}, search=new();
+ CheckBox safe=new(){Text="Physical voltage, wiring and power isolation verified",AutoSize=true};
+ FlowLayoutPanel actions=new(){Dock=DockStyle.Fill,AutoScroll=true};
+ string? backup; string? backupChip; string? backupEngine; bool busy;
  public MainForm(){
- Text="AJ Chromebook Flash Tool | Service Edition 0.2"; Size=new Size(1000,720); MinimumSize=new Size(850,650); StartPosition=FormStartPosition.CenterScreen; BackColor=Color.FromArgb(22,28,38);ForeColor=Color.White;Font=new Font("Segoe UI",11);
- var grid=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=10};
- for(int i=0;i<9;i++)grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));
- Controls.Add(grid);
- grid.Controls.Add(new Label{Text="AJ / CHROMEBOOK FLASH TOOL",Font=new Font("Segoe UI",22,FontStyle.Bold),AutoSize=true});
- grid.Controls.Add(new Label{Text="EXTERNAL SPI SERVICE  •  CH341A  •  DEVELOPMENT PREVIEW",AutoSize=true});
- AddField(grid,"Flashrom executable",backend,true);backend.Text=Path.Combine(AppContext.BaseDirectory,"backend","flashrom.exe");
- AddField(grid,"Board / model (manual reference)",board,false);
- AddField(grid,"Exact detected chip name (blank for probe)",chip,false);
- AddField(grid,"Firmware image",image,true);
- grid.Controls.Add(safe);grid.Controls.Add(actions);
- AddButton("USB detection",DetectUsb);
- AddButton("Compare BINs",CompareBins);
- AddButton("Probe",async()=>{InvalidateBackup();await Run();});
- AddButton("Double backup",Backup);
- AddButton("Verify image",async()=>{RequireImage();await Run("-v",image.Text);});
- AddButton("Write + verify",Write);
- AddButton("Models",()=>{Process.Start(new ProcessStartInfo("https://coolstar.org/chromebook/windows.html"){UseShellExecute=true});return Task.CompletedTask;});
- AddButton("Save log",()=>{using var d=new SaveFileDialog{Filter="Text|*.txt"};if(d.ShowDialog()==DialogResult.OK)File.WriteAllText(d.FileName,log.Text);return Task.CompletedTask;});
- grid.Controls.Add(new Label{Text="Operation log",AutoSize=true});
- log.Multiline=true;log.ReadOnly=true;log.Dock=DockStyle.Fill;log.ScrollBars=ScrollBars.Both;log.WordWrap=false;log.BackColor=Color.FromArgb(10,15,22);log.ForeColor=Color.LightGreen;grid.Controls.Add(log);
- FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};
- Log("Ready. Disconnect AC and battery before attaching programmer.");
+ Text="AJ Chromebook Flash Tool | Professional Service Preview";Width=1100;Height=780;MinimumSize=new Size(850,650);BackColor=Color.FromArgb(22,27,36);ForeColor=Color.White;Font=new Font("Segoe UI",10);
+ var tabs=new TabControl{Dock=DockStyle.Fill};Controls.Add(tabs);
+ var page=new TabPage("Programmer");tabs.TabPages.Add(page);
+ var grid=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=8,Padding=new Padding(16)};grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,170));grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));for(int i=0;i<7;i++)grid.RowStyles.Add(new RowStyle(SizeType.Absolute,i==6?105:44));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));page.Controls.Add(grid);
+ void Row(int n,string label,Control c){grid.Controls.Add(new Label{Text=label,AutoSize=true,Anchor=AnchorStyles.Left},0,n);c.Dock=DockStyle.Fill;grid.Controls.Add(c,1,n);}
+ Control Picker(TextBox t){var p=new TableLayoutPanel{ColumnCount=2,Dock=DockStyle.Fill};p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));p.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,90));t.Dock=DockStyle.Fill;p.Controls.Add(t);var b=new Button{Text="Browse",Dock=DockStyle.Fill};b.Click+=(_,_)=>{using var d=new OpenFileDialog();if(d.ShowDialog()==DialogResult.OK)t.Text=d.FileName;};p.Controls.Add(b);return p;}
+ Row(0,"Flashrom backend",Picker(engine));Row(1,"Board / model",board);Row(2,"Exact SPI chip",chip);Row(3,"Firmware image",Picker(image));Row(4,"Safety",safe);
+ Row(5,"Device",new Label{Text="CH341A SPI | manual voltage verification required",AutoSize=true});grid.Controls.Add(actions,0,6);grid.SetColumnSpan(actions,2);grid.Controls.Add(log,0,7);grid.SetColumnSpan(log,2);log.Dock=DockStyle.Fill;
+ void Add(string name,Func<Task> fn){var b=new Button{Text=name,AutoSize=true,Height=35};actions.Controls.Add(b);b.Click+=async(_,_)=>{if(busy)return;busy=true;grid.Enabled=false;try{await fn();}catch(Exception e){Log(e.Message);}finally{grid.Enabled=true;busy=false;}};}
+ Add("USB detection",async()=>{await Run("powershell.exe",new[]{"-NoProfile","-Command","Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_(1A86|4348)&PID_5512' } | Format-List Status,FriendlyName,InstanceId"});});
+ Add("Driver guide",()=>{Open("https://github.com/vladikoms/CH341A");return Task.CompletedTask;});
+ Add("Probe SPI",async()=>{backup=null;await Flash();});Add("Supported chips",async()=>{await Run(engine.Text,new[]{"-L"});});
+ Add("Double backup",Backup);Add("Verify",async()=>{RequireImage();await Flash("-v",image.Text);});
+ Add("Write + verify",async()=>{RequireImage();await Prewrite();if(!Confirm("Write selected full image? Wrong board or device data can brick the Chromebook."))return;backup=null;await Flash("-w",image.Text);await Flash("-v",image.Text);});
+ Add("Erase",async()=>{await Prewrite();if(!Confirm("Erase entire chip? This removes boot firmware. Recovery requires your verified backup."))return;backup=null;await Flash("-E");});
+ Add("Save log",()=>{using var d=new SaveFileDialog{Filter="Text|*.txt"};if(d.ShowDialog()==DialogResult.OK)File.WriteAllText(d.FileName,log.Text);return Task.CompletedTask;});
+ var db=new TabPage("Board & chip references");tabs.TabPages.Add(db);var list=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Dock=DockStyle.Fill};search.Dock=DockStyle.Top;db.Controls.Add(list);db.Controls.Add(search);
+ string[] entries={"redrix | HP Elite Dragonfly Chromebook | Brya / Alder Lake | SPI unverified","yaviks | HP Chromebook 15.6 | Nissa / Alder Lake-N family | SPI unverified","morphius | Zork / AMD | SPI unverified","W25Q128JV | 16 MiB | 3.3 V family","W25Q128JW | 16 MiB | 1.8 V family","W25Q256JV | 32 MiB | 3.3 V family","W25Q256JW | 32 MiB | 1.8 V family","MX25L12835F | 16 MiB | 3.3 V family","MX25U12835F | 16 MiB | 1.8 V family"};void Filter(){list.Lines=entries.Where(x=>x.Contains(search.Text,StringComparison.OrdinalIgnoreCase)).ToArray();}search.TextChanged+=(_,_)=>Filter();Filter();
+ var fw=new TabPage("Firmware sources");tabs.TabPages.Add(fw);var links=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown};fw.Controls.Add(links);foreach(var pair in new[]{("Chromebook model directory","https://coolstar.org/chromebook/windows.html"),("Coreboot UEFI firmware","https://mrchromebox.tech/"),("ChromeOS recovery","https://support.google.com/chromebook/answer/1080595"),("Coreboot source","https://github.com/coreboot/coreboot")}){var b=new Button{Text=pair.Item1,AutoSize=true};b.Click+=(_,_)=>Open(pair.Item2);links.Controls.Add(b);}
+ var hex=new TabPage("BIN tools");tabs.TabPages.Add(hex);var output=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Font=new Font("Consolas",10)};var bar=new FlowLayoutPanel{Dock=DockStyle.Top,Height=45};hex.Controls.Add(output);hex.Controls.Add(bar);
+ void Tool(string name,Action fn){var b=new Button{Text=name,AutoSize=true};bar.Controls.Add(b);b.Click+=(_,_)=>{try{fn();}catch(Exception e){output.Text=e.Message;}};}
+ Tool("Analyze image",()=>{RequireImage();var data=File.ReadAllBytes(image.Text);output.Text=$"Size: {data.Length} bytes\r\nSHA256: {Hash(image.Text)}\r\n";foreach(var sig in new[]{"__FMAP__","LARCHIVE","ORBC"}){int at=data.AsSpan().IndexOf(Encoding.ASCII.GetBytes(sig));output.AppendText($"{sig}: {(at<0?"not found":$"0x{at:X}")}\r\n");}if(data.Length>=20)output.AppendText($"Intel descriptor signature: {BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(16,4))==0x0FF0A55A}\r\n");});
+ Tool("Hex preview",()=>{RequireImage();using var s=File.OpenRead(image.Text);byte[] d=new byte[(int)Math.Min(s.Length,65536)];s.ReadExactly(d);var sb=new StringBuilder();for(int i=0;i<d.Length;i+=16)sb.AppendLine($"{i:X8}  {Convert.ToHexString(d.AsSpan(i,Math.Min(16,d.Length-i)))}");output.Text=sb.ToString();});
+ Tool("Compare BIN",()=>{RequireImage();using var d=new OpenFileDialog();if(d.ShowDialog()!=DialogResult.OK)return;using var a=File.OpenRead(image.Text);using var b=File.OpenRead(d.FileName);long diff=Math.Abs(a.Length-b.Length),first=-1;for(long i=0;i<Math.Min(a.Length,b.Length);i++)if(a.ReadByte()!=b.ReadByte()){diff++;if(first<0)first=i;}output.Text=$"Different bytes: {diff}\r\nFirst differing common offset: {first}\r\nSHA256 A: {Hash(image.Text)}\r\nSHA256 B: {Hash(d.FileName)}";});
+ Tool("Edit byte in copy",()=>{RequireImage();using var dlg=new Form{Text="Edit copy (hex offset and byte)",Width=430,Height=180};var offset=new TextBox{Dock=DockStyle.Top,PlaceholderText="Hex offset, e.g. 10"};var value=new TextBox{Dock=DockStyle.Top,PlaceholderText="Hex byte, e.g. FF"};var ok=new Button{Text="Save edited copy",Dock=DockStyle.Bottom,DialogResult=DialogResult.OK};dlg.Controls.Add(value);dlg.Controls.Add(offset);dlg.Controls.Add(ok);dlg.AcceptButton=ok;if(dlg.ShowDialog()!=DialogResult.OK)return;var data=File.ReadAllBytes(image.Text);int at=Convert.ToInt32(offset.Text,16);if(at<0||at>=data.Length)throw new Exception("Offset outside image");data[at]=Convert.ToByte(value.Text,16);using var save=new SaveFileDialog{Filter="BIN|*.bin"};if(save.ShowDialog()==DialogResult.OK){if(Path.GetFullPath(save.FileName).Equals(Path.GetFullPath(image.Text),StringComparison.OrdinalIgnoreCase))throw new Exception("Choose a different output file");File.WriteAllBytes(save.FileName,data);output.Text="Edited copy saved."; }});
+ Log("Preview: no physical hardware validation. Use spare chip first.");
  }
- async Task DetectUsb(){
- var psi=new ProcessStartInfo("powershell.exe"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
- foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command","Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_(1A86|4348)&PID_5512' } | Format-List Status,FriendlyName,InstanceId | Out-String"})psi.ArgumentList.Add(a);
- using var p=Process.Start(psi)!;var output=p.StandardOutput.ReadToEndAsync();var err=p.StandardError.ReadToEndAsync();await p.WaitForExitAsync();var result=await output;Log(await err);if(p.ExitCode!=0)throw new Exception("USB enumeration failed.");Log(string.IsNullOrWhiteSpace(result)?"No matching CH341A parallel-mode USB ID found.":result);
- }
- Task CompareBins(){using var d=new OpenFileDialog{Title="Select two firmware files",Multiselect=true};if(d.ShowDialog()!=DialogResult.OK)return Task.CompletedTask;if(d.FileNames.Length!=2)throw new Exception("Select exactly two files.");foreach(var p in d.FileNames)Log($"{p}: {new FileInfo(p).Length} bytes SHA256 {Hash(p)}");Log(Hash(d.FileNames[0])==Hash(d.FileNames[1])?"Files match.":"Files differ.");return Task.CompletedTask;}
- void AddField(TableLayoutPanel grid,string name,TextBox box,bool browse){
- var row=new TableLayoutPanel{ColumnCount=3,AutoSize=true,Dock=DockStyle.Top};
- row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,290));row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,90));
- row.Controls.Add(new Label{Text=name,AutoSize=true,Anchor=AnchorStyles.Left});box.Dock=DockStyle.Fill;row.Controls.Add(box);
- if(browse){var b=new Button{Text="Browse",AutoSize=true};b.Click+=(s,e)=>{using var d=new OpenFileDialog();if(d.ShowDialog()==DialogResult.OK)box.Text=d.FileName;};row.Controls.Add(b);}grid.Controls.Add(row);
- }
- void AddButton(string name,Func<Task> work){var b=new Button{Text=name,AutoSize=true,FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(42,64,91)};actions.Controls.Add(b);b.Click+=async(s,e)=>{if(busy)return;busy=true;foreach(Control c in Controls)c.Enabled=false;try{await work();}catch(Exception ex){Log("ERROR: "+ex.Message);MessageBox.Show(ex.Message,"AJ Flash Tool");}finally{foreach(Control c in Controls)c.Enabled=true;busy=false;}};}
- void Log(string text)=>log.AppendText($"[{DateTime.Now:HH:mm:ss}] {text}"+Environment.NewLine);
- void InvalidateBackup(){backup=null;backupChip=null;backupHash=null;backupBackend=null;}
+ void Log(string s){log.AppendText($"[{DateTime.Now:HH:mm:ss}] {s}\r\n");}
+ static void Open(string url)=>Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
  static string Hash(string p){using var s=File.OpenRead(p);return Convert.ToHexString(SHA256.HashData(s));}
- void RequireImage(){if(!File.Exists(image.Text))throw new Exception("Select a firmware image.");}
- async Task Run(params string[] args){
- if(!safe.Checked)throw new Exception("Verify voltage and wiring first.");
- if(!File.Exists(backend.Text))throw new Exception("Select a trusted flashrom executable.");
- var psi=new ProcessStartInfo(Path.GetFullPath(backend.Text)){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
- psi.ArgumentList.Add("-p");psi.ArgumentList.Add("ch341a_spi");
- if(!string.IsNullOrWhiteSpace(chip.Text)){psi.ArgumentList.Add("-c");psi.ArgumentList.Add(chip.Text.Trim());}
- foreach(var a in args)psi.ArgumentList.Add(a);
- Log("flashrom "+string.Join(" ",psi.ArgumentList));
- using var p=Process.Start(psi)??throw new Exception("Cannot start backend.");
- var stdout=p.StandardOutput.ReadToEndAsync();var stderr=p.StandardError.ReadToEndAsync();await p.WaitForExitAsync();Log(await stdout);Log(await stderr);
- if(p.ExitCode!=0)throw new Exception("flashrom exit code "+p.ExitCode);
- }
- async Task Backup(){
- InvalidateBackup();if(string.IsNullOrWhiteSpace(chip.Text))throw new Exception("Enter exact detected chip name.");
- var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"AJ-Flash-Backups",Guid.NewGuid().ToString());Directory.CreateDirectory(dir);
- var a=Path.Combine(dir,"original.bin");var b=Path.Combine(dir,"second.bin");await Run("-r",a);await Run("-r",b);
- var h=Hash(a);if(h!=Hash(b))throw new Exception("Reads differ.");
- var bytes=File.ReadAllBytes(a);if(bytes.Length==0||bytes.All(x=>x==0)||bytes.All(x=>x==255))throw new Exception("Blank backup.");
- backup=a;backupChip=chip.Text.Trim();backupHash=h;backupBackend=Hash(backend.Text);Log("Verified backup: "+a+" SHA256 "+h);
- }
- async Task Write(){
- RequireImage();if(backup==null||backupChip!=chip.Text.Trim()||backupHash!=Hash(backup)||backupBackend!=Hash(backend.Text))throw new Exception("Perform a fresh double backup.");
- if(string.IsNullOrWhiteSpace(board.Text))throw new Exception("Enter board reference.");
- if(new FileInfo(image.Text).Length!=new FileInfo(backup).Length)throw new Exception("Image size mismatch.");
- if(MessageBox.Show("Confirm exact board image and preservation of required device data. Writing can brick the device. Continue?","Confirm write",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
- var staged=Path.Combine(Path.GetDirectoryName(backup)!,"target-"+Guid.NewGuid()+".bin");File.Copy(image.Text,staged);
- var pre=Path.Combine(Path.GetDirectoryName(backup)!,"prewrite-"+Guid.NewGuid()+".bin");await Run("-r",pre);if(Hash(pre)!=backupHash){InvalidateBackup();throw new Exception("Current chip differs from backup.");}
- InvalidateBackup();await Run("-w",staged);await Run("-v",staged);Log("Write and verification completed.");
- }
+ bool Confirm(string s)=>MessageBox.Show(s,"Confirm operation",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)==DialogResult.Yes;
+ void RequireImage(){if(!File.Exists(image.Text))throw new Exception("Select firmware image.");}
+ async Task Run(string exe,string[] args){var p=new ProcessStartInfo(exe){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};foreach(var a in args)p.ArgumentList.Add(a);using var proc=Process.Start(p)??throw new Exception("Cannot start backend");var stdout=proc.StandardOutput.ReadToEndAsync();var stderr=proc.StandardError.ReadToEndAsync();await proc.WaitForExitAsync();Log(await stdout);Log(await stderr);if(proc.ExitCode!=0)throw new Exception($"Backend exit {proc.ExitCode}");}
+ async Task Flash(params string[] args){if(!safe.Checked)throw new Exception("Verify physical voltage and wiring.");if(!File.Exists(engine.Text))throw new Exception("Select trusted flashrom.exe");var a=new List<string>{"-p","ch341a_spi"};if(!string.IsNullOrWhiteSpace(chip.Text))a.AddRange(new[]{"-c",chip.Text.Trim()});a.AddRange(args);await Run(engine.Text,a.ToArray());}
+ async Task Backup(){backup=null;if(string.IsNullOrWhiteSpace(chip.Text))throw new Exception("Enter exact detected chip name.");var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"AJ-Flash-Backups",Guid.NewGuid().ToString());Directory.CreateDirectory(dir);var a=Path.Combine(dir,"original.bin");var b=Path.Combine(dir,"second.bin");await Flash("-r",a);await Flash("-r",b);if(Hash(a)!=Hash(b))throw new Exception("Read mismatch");var data=File.ReadAllBytes(a);if(data.Length==0||data.All(x=>x==0)||data.All(x=>x==255))throw new Exception("Blank backup");backup=a;backupChip=chip.Text;backupEngine=engine.Text;Log("Verified backup: "+a+" SHA256 "+Hash(a));}
+ async Task Prewrite(){if(backup==null||backupChip!=chip.Text||backupEngine!=engine.Text||string.IsNullOrWhiteSpace(board.Text))throw new Exception("Enter board and perform fresh double backup.");if(File.Exists(image.Text)&&new FileInfo(image.Text).Length!=new FileInfo(backup).Length)throw new Exception("Image size mismatch");var p=Path.Combine(Path.GetDirectoryName(backup)!,"prewrite.bin");await Flash("-r",p);if(Hash(p)!=Hash(backup))throw new Exception("Chip changed since backup");}
 }

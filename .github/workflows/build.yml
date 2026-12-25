@@ -1,4 +1,4 @@
-name: Windows build
+name: Windows preview build
 on:
   push:
     branches: [main]
@@ -12,11 +12,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.0.x'
-      - shell: pwsh
-        run: ./Build.ps1
+          dotnet-version: '8.0.x'
+      - run: dotnet publish AJFlash.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist
       - uses: actions/upload-artifact@v4
         with:
-          name: AJ-Chromebook-Flash-Tool-win-x64
+          name: AJ-Chromebook-Flash-Tool-preview-win-x64
           path: dist/
-          if-no-files-found: error
