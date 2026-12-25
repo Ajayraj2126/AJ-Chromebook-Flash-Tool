@@ -45,8 +45,11 @@ partial class MainForm {
  await Flash("--wp-status");
  await Flash("--wp-disable");
  await Flash("--wp-range","0,0");
- await Flash("--wp-status");
- status.AppendText("WP commands completed. Review final status in Programmer log; do not flash unless protection is disabled and range is zero.\r\n");
+ var wpArgs=new List<string>{"-p","ch341a_spi","-c",chip.Text.Trim(),"--wp-status"};
+ string finalStatus=await Capture(engine.Text,wpArgs.ToArray());
+ Log(finalStatus);
+ if(!WpCleared(finalStatus))throw new Exception("WP verification failed or unsupported status format. Stop and inspect the programmer log before flashing.");
+ status.AppendText("Verified: software WP disabled and protected range zero.\r\n");
  });
  Add("Official ROM downloader",()=>{Open("https://github.com/MrChromebox/scripts/blob/main/download-fullrom.sh");return Task.CompletedTask;});
  Add("Prepare identity-preserved ROM",async()=>{
@@ -73,6 +76,11 @@ partial class MainForm {
  File.Copy(work,target);status.AppendText("Prepared copy: "+target+"\r\nSHA256: "+Hash(target)+"\r\n");image.Text=target;
  }finally{Directory.Delete(dir,true);}
  });
+ }
+ static bool WpCleared(string output){
+ var modes=Regex.Matches(output,@"(?im)^\s*(?:WP|write protection)\s*(?:mode|status)?\s*:\s*(disabled|enabled|hardware|power cycle|permanent)\s*\r?$");
+ var ranges=Regex.Matches(output,@"(?im)^\s*(?:WP|write protection|protected)\s+range\s*:\s*(?:start\s*=\s*)?(0x[0-9a-f]+|\d+)\s*,\s*(?:len(?:gth)?\s*=\s*)?(0x[0-9a-f]+|\d+)\s*\r?$");
+ return modes.Count==1 && modes[0].Groups[1].Value.Equals("disabled",StringComparison.OrdinalIgnoreCase) && ranges.Count==1 && Regex.IsMatch(ranges[0].Groups[1].Value,@"^(?:0x)?0+$",RegexOptions.IgnoreCase) && Regex.IsMatch(ranges[0].Groups[2].Value,@"^(?:0x)?0+$",RegexOptions.IgnoreCase);
  }
  async Task<string> Capture(string exe,string[] args){var p=new ProcessStartInfo(exe){UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true};foreach(var a in args)p.ArgumentList.Add(a);using var proc=Process.Start(p)??throw new Exception("Cannot start utility");var o=proc.StandardOutput.ReadToEndAsync();var e=proc.StandardError.ReadToEndAsync();await proc.WaitForExitAsync();var output=await o;var err=await e;if(proc.ExitCode!=0)throw new Exception(err);return output;}
 }
