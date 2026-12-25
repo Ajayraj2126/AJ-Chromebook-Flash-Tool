@@ -14,8 +14,8 @@ partial class MainForm {
  var source=Field("Original same-device stock backup (blank = current verified backup)","");
  var mode=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=400};mode.Items.AddRange(new object[]{"UEFI Full ROM","Stock shellball","Original stock backup"});mode.SelectedIndex=0;panel.Controls.Add(mode);
  var confirm=new CheckBox{Text="I verified the original backup belongs to this exact device and target ROM matches its board.",AutoSize=true};panel.Controls.Add(confirm);
- var buttons=new FlowLayoutPanel{AutoSize=true,Width=760};panel.Controls.Add(buttons);panel.Controls.Add(status);
- void Add(string name,Func<Task> action){var b=new Button{Text=name,AutoSize=true};buttons.Controls.Add(b);b.Click+=async(_,_)=>{if(busy)return;busy=true;tabs.Enabled=false;try{await action();status.AppendText("Completed.\r\n");}catch(Exception e){status.AppendText(e.Message+"\r\n");Log(e.Message);}finally{tabs.Enabled=true;busy=false;}};}
+ var buttons=new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=true,Width=760};panel.Controls.Add(buttons);panel.Controls.Add(status);
+ void Add(string name,Func<Task> action){var b=new Button{Text=name,AutoSize=true,MinimumSize=new Size(150,36),Margin=new Padding(4)};buttons.Controls.Add(b);b.Click+=async(_,_)=>{if(busy)return;busy=true;tabs.Enabled=false;try{await action();status.AppendText("Completed.\r\n");}catch(Exception e){status.AppendText(e.Message+"\r\n");Log(e.Message);}finally{tabs.Enabled=true;busy=false;}};}
  async Task<string> Utility(string exe,string linux,params string[] args){if(!useWsl.Checked)return await Capture(exe,args);var prefix=new List<string>();if(!string.IsNullOrWhiteSpace(distro.Text))prefix.AddRange(new[]{"--distribution",distro.Text.Trim()});prefix.Add("--exec");var converted=new List<string>();foreach(var arg in args){if(Path.IsPathFullyQualified(arg)){var pathArgs=new List<string>(prefix){"wslpath","-a",arg};converted.Add((await Capture("wsl.exe",pathArgs.ToArray())).Trim());}else converted.Add(arg);}var command=new List<string>(prefix){linux};command.AddRange(converted);return await Capture("wsl.exe",command.ToArray());}
  Add("Check WSL tools",async()=>{if(!useWsl.Checked)throw new Exception("Enable WSL mode first.");var p=new List<string>();if(!string.IsNullOrWhiteSpace(distro.Text))p.AddRange(new[]{"--distribution",distro.Text.Trim()});p.AddRange(new[]{"--exec","which","cbfstool","gbb_utility"});status.AppendText(await Capture("wsl.exe",p.ToArray()));});
  Add("Install WSL / Ubuntu",async()=>{if(!Confirm("Install WSL and Ubuntu using Windows setup? Administrator approval and restart may be required."))return;await Run("wsl.exe",new[]{"--install","-d","Ubuntu","--no-launch"});status.AppendText("Restart Windows if requested, initialize Ubuntu, then provision tools.\r\n");});
@@ -76,6 +76,8 @@ partial class MainForm {
  File.Copy(work,target);status.AppendText("Prepared copy: "+target+"\r\nSHA256: "+Hash(target)+"\r\n");image.Text=target;
  }finally{Directory.Delete(dir,true);}
  });
+ void FitRecovery(){int width=Math.Max(180,panel.ClientSize.Width-panel.Padding.Horizontal-30);foreach(Control c in panel.Controls){if(c is TextBox || c is FlowLayoutPanel)c.Width=width;else if(c is CheckBox || c is Label)c.MaximumSize=new Size(width,0);else if(c is ComboBox)c.Width=Math.Min(440,width);}buttons.MaximumSize=new Size(width,0);status.Height=Math.Max(180,panel.ClientSize.Height/3);}
+ panel.SizeChanged+=(_,_)=>FitRecovery();FitRecovery();
  }
  static bool WpCleared(string output){
  var modes=Regex.Matches(output,@"(?im)^\s*(?:WP|write protection)\s*(?:mode|status)?\s*:\s*(disabled|enabled|hardware|power cycle|permanent)\s*\r?$");
