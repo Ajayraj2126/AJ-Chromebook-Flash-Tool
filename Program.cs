@@ -12,7 +12,7 @@ sealed class MainForm : Form {
  string? backup, backupChip, backupHash, backupBackend;
  bool busy;
  public MainForm(){
- Text="AJ Chromebook Flash Tool | Service Edition 0.1"; Size=new Size(1000,720); MinimumSize=new Size(850,650); StartPosition=FormStartPosition.CenterScreen; BackColor=Color.FromArgb(22,28,38);ForeColor=Color.White;Font=new Font("Segoe UI",11);
+ Text="AJ Chromebook Flash Tool | Service Edition 0.2"; Size=new Size(1000,720); MinimumSize=new Size(850,650); StartPosition=FormStartPosition.CenterScreen; BackColor=Color.FromArgb(22,28,38);ForeColor=Color.White;Font=new Font("Segoe UI",11);
  var grid=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(20),ColumnCount=1,RowCount=10};
  for(int i=0;i<9;i++)grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));grid.RowStyles.Add(new RowStyle(SizeType.Percent,100));
  Controls.Add(grid);
@@ -23,6 +23,8 @@ sealed class MainForm : Form {
  AddField(grid,"Exact detected chip name (blank for probe)",chip,false);
  AddField(grid,"Firmware image",image,true);
  grid.Controls.Add(safe);grid.Controls.Add(actions);
+ AddButton("USB detection",DetectUsb);
+ AddButton("Compare BINs",CompareBins);
  AddButton("Probe",async()=>{InvalidateBackup();await Run();});
  AddButton("Double backup",Backup);
  AddButton("Verify image",async()=>{RequireImage();await Run("-v",image.Text);});
@@ -34,6 +36,12 @@ sealed class MainForm : Form {
  FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};
  Log("Ready. Disconnect AC and battery before attaching programmer.");
  }
+ async Task DetectUsb(){
+ var psi=new ProcessStartInfo("powershell.exe"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+ foreach(var a in new[]{"-NoProfile","-NonInteractive","-Command","Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -match 'VID_(1A86|4348)&PID_5512' } | Format-List Status,FriendlyName,InstanceId | Out-String"})psi.ArgumentList.Add(a);
+ using var p=Process.Start(psi)!;var output=p.StandardOutput.ReadToEndAsync();var err=p.StandardError.ReadToEndAsync();await p.WaitForExitAsync();var result=await output;Log(await err);if(p.ExitCode!=0)throw new Exception("USB enumeration failed.");Log(string.IsNullOrWhiteSpace(result)?"No matching CH341A parallel-mode USB ID found.":result);
+ }
+ Task CompareBins(){using var d=new OpenFileDialog{Title="Select two firmware files",Multiselect=true};if(d.ShowDialog()!=DialogResult.OK)return Task.CompletedTask;if(d.FileNames.Length!=2)throw new Exception("Select exactly two files.");foreach(var p in d.FileNames)Log($"{p}: {new FileInfo(p).Length} bytes SHA256 {Hash(p)}");Log(Hash(d.FileNames[0])==Hash(d.FileNames[1])?"Files match.":"Files differ.");return Task.CompletedTask;}
  void AddField(TableLayoutPanel grid,string name,TextBox box,bool browse){
  var row=new TableLayoutPanel{ColumnCount=3,AutoSize=true,Dock=DockStyle.Top};
  row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,290));row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,90));
