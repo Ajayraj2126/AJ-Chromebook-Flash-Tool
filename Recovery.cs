@@ -18,6 +18,22 @@ partial class MainForm {
  void Add(string name,Func<Task> action){var b=new Button{Text=name,AutoSize=true};buttons.Controls.Add(b);b.Click+=async(_,_)=>{if(busy)return;busy=true;tabs.Enabled=false;try{await action();status.AppendText("Completed.\r\n");}catch(Exception e){status.AppendText(e.Message+"\r\n");Log(e.Message);}finally{tabs.Enabled=true;busy=false;}};}
  async Task<string> Utility(string exe,string linux,params string[] args){if(!useWsl.Checked)return await Capture(exe,args);var prefix=new List<string>();if(!string.IsNullOrWhiteSpace(distro.Text))prefix.AddRange(new[]{"--distribution",distro.Text.Trim()});prefix.Add("--exec");var converted=new List<string>();foreach(var arg in args){if(Path.IsPathFullyQualified(arg)){var pathArgs=new List<string>(prefix){"wslpath","-a",arg};converted.Add((await Capture("wsl.exe",pathArgs.ToArray())).Trim());}else converted.Add(arg);}var command=new List<string>(prefix){linux};command.AddRange(converted);return await Capture("wsl.exe",command.ToArray());}
  Add("Check WSL tools",async()=>{if(!useWsl.Checked)throw new Exception("Enable WSL mode first.");var p=new List<string>();if(!string.IsNullOrWhiteSpace(distro.Text))p.AddRange(new[]{"--distribution",distro.Text.Trim()});p.AddRange(new[]{"--exec","which","cbfstool","gbb_utility"});status.AppendText(await Capture("wsl.exe",p.ToArray()));});
+ Add("Install WSL / Ubuntu",async()=>{if(!Confirm("Install WSL and Ubuntu using Windows setup? Administrator approval and restart may be required."))return;await Run("wsl.exe",new[]{"--install","-d","Ubuntu","--no-launch"});status.AppendText("Restart Windows if requested, initialize Ubuntu, then provision tools.\r\n");});
+ Add("Provision Ubuntu tools",async()=>{if(!Confirm("Install firmware utilities in the selected Ubuntu distribution?"))return;var p=new List<string>();if(!string.IsNullOrWhiteSpace(distro.Text))p.AddRange(new[]{"--distribution",distro.Text.Trim()});p.AddRange(new[]{"--user","root","--exec","bash","-lc","apt-get update && apt-get install -y coreboot-utils vboot-utils curl git ca-certificates && command -v cbfstool && command -v gbb_utility"});await Run("wsl.exe",p.ToArray());useWsl.Checked=true;});
+ var version=Field("UEFI release (blank = latest)","");
+ Add("Download official UEFI ROM",async()=>{
+ if(!useWsl.Checked)throw new Exception("Enable WSL mode and provision tools first.");
+ string token=board.Text.Trim();if(!Regex.IsMatch(token,@"^[A-Za-z0-9][A-Za-z0-9 _-]{0,127}$"))throw new Exception("Enter a board or HWID.");
+ string ver=version.Text.Trim();if(ver.Length>0&&!Regex.IsMatch(ver,@"^[0-9]+\.[0-9]+$"))throw new Exception("Invalid release version.");
+ if(!Confirm("Download official firmware for "+token+"? Confirm board before flashing."))return;
+ string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"AJ-Firmware",Guid.NewGuid().ToString());Directory.CreateDirectory(dir);
+ var p=new List<string>();if(!string.IsNullOrWhiteSpace(distro.Text))p.AddRange(new[]{"--distribution",distro.Text.Trim()});p.Add("--exec");
+ var convert=new List<string>(p){"wslpath","-a",dir};string linuxDir=(await Capture("wsl.exe",convert.ToArray())).Trim();
+ var cmd=new List<string>(p){"bash","-c","set -eu; d=$(mktemp -d); trap 'rm -rf \"$d\"' EXIT; git clone --depth 1 https://github.com/MrChromebox/scripts.git \"$d/scripts\"; bash \"$d/scripts/download-fullrom.sh\" \"$@\"", "aj-download","-o",linuxDir};if(ver.Length>0)cmd.Add(ver);cmd.Add(token);await Run("wsl.exe",cmd.ToArray());
+ var files=Directory.GetFiles(dir,"*.rom",SearchOption.AllDirectories);if(files.Length!=1)throw new Exception("Expected exactly one downloaded ROM.");
+ long size=new FileInfo(files[0]).Length;if(size!=8388608&&size!=16777216&&size!=33554432)throw new Exception("Unexpected ROM size.");
+ image.Text=files[0];status.AppendText("Downloaded (confirm board and upstream integrity before writing): "+files[0]+"\\r\\nSHA256: "+Hash(files[0])+"\\r\\n");
+ });
  Add("WP status",async()=>{await Flash("--wp-status");status.AppendText("See Programmer log for status.\r\n");});
  Add("Official ROM downloader",()=>{Open("https://github.com/MrChromebox/scripts/blob/main/download-fullrom.sh");return Task.CompletedTask;});
  Add("Prepare identity-preserved ROM",async()=>{
