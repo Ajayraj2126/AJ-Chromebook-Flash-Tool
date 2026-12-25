@@ -19,3 +19,6 @@ Sources: https://coolstar.org/chromebook/windows.html ; https://github.com/vladi
 
 ## Recovery preview 2
 Adds read-only WP status and same-device VPD/HWID preparation with readback verification using separately supplied Windows cbfstool and gbb_utility. Original files are not modified. UEFI download remains an official source link. AP backups restricted to 8/16/32 MiB and W25X40 destructive operations blocked. No physical validation yet.
+
+## Flashrom dependency setup
+Copy `Get-Flashrom.ps1` beside the published application and run `powershell -File .\Get-Flashrom.ps1`. It downloads the upstream Windows x64 binary to `backend`, checks the published SHA256 and refuses changed bytes. No driver is installed automatically. Source and GPLv2 notices: https://github.com/therealdreg/flashrom_build_windows_x64 and https://www.flashrom.org/dev_guide/building_from_source.html . The supplied michaelforney/coreboot cbfstool is a legacy implementation without FMAP read/write commands and is not compatible with the recovery module. A modern coreboot cbfstool and vboot gbb_utility Windows build remain required. Hardware and dependency execution remain untested.
