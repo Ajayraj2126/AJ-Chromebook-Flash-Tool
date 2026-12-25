@@ -35,6 +35,19 @@ partial class MainForm {
  image.Text=files[0];status.AppendText("Downloaded (confirm board and upstream integrity before writing): "+files[0]+"\\r\\nSHA256: "+Hash(files[0])+"\\r\\n");
  });
  Add("WP status",async()=>{await Flash("--wp-status");status.AppendText("See Programmer log for status.\r\n");});
+ Add("First-time UEFI: clear software WP",async()=>{
+ if(mode.SelectedIndex!=0)throw new Exception("Select UEFI Full ROM mode.");
+ RequireImage();
+ if(string.IsNullOrWhiteSpace(chip.Text)||!safe.Checked||!confirm.Checked)throw new Exception("Confirm exact AP chip, voltage, wiring, board and same-device origin.");
+ if(chip.Text.Contains("W25X40",StringComparison.OrdinalIgnoreCase))throw new Exception("EC chip blocked.");
+ await Prewrite();
+ if(!Confirm("Only for first-time UEFI Full ROM installation on original stock firmware. Confirm this is your authorized device, not previously converted, and you have a verified backup. Disable software write protection and clear its protected range?"))return;
+ await Flash("--wp-status");
+ await Flash("--wp-disable");
+ await Flash("--wp-range","0,0");
+ await Flash("--wp-status");
+ status.AppendText("WP commands completed. Review final status in Programmer log; do not flash unless protection is disabled and range is zero.\r\n");
+ });
  Add("Official ROM downloader",()=>{Open("https://github.com/MrChromebox/scripts/blob/main/download-fullrom.sh");return Task.CompletedTask;});
  Add("Prepare identity-preserved ROM",async()=>{
  RequireImage();if(!confirm.Checked||string.IsNullOrWhiteSpace(board.Text))throw new Exception("Confirm same-device origin and board.");
